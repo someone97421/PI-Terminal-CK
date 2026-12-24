@@ -47,7 +47,7 @@ over the same authenticated SSH connection.
 ### From a release
 
 1. Download `pi-terminal-1.0.0.piplug` from
-   [Releases](https://github.com/yanecc/PI-Terminal/releases).
+   [Releases](https://github.com/someone97421/PI-Terminal-CK/releases).
 2. In PI-Desktop: **Settings → Plugins → Install from file**.
 3. Open the **Terminal** tab in the work panel.
 
@@ -59,8 +59,8 @@ shell).
 ### From source
 
 ```bash
-git clone https://github.com/yanecc/PI-Terminal.git
-cd PI-Terminal
+git clone https://github.com/someone97421/PI-Terminal-CK.git
+cd PI-Terminal-CK
 npm install
 npm run package        # builds, then → dist/pi-terminal-1.0.0.piplug (+ .sha256)
 ```

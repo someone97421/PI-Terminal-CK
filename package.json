@@ -7,12 +7,9 @@
   "author": "Sunrise",
   "repository": {
     "type": "git",
-    "url": "https://github.com/yanecc/PI-Terminal.git"
+    "url": "https://github.com/someone97421/PI-Terminal-CK.git"
   },
-  "homepage": "https://github.com/yanecc/PI-Terminal#readme",
-  "bugs": {
-    "url": "https://github.com/yanecc/PI-Terminal/issues"
-  },
+  "homepage": "https://github.com/someone97421/PI-Terminal-CK#readme",
   "type": "commonjs",
   "scripts": {
     "build": "node build.mjs",
