@@ -1,21 +1,7 @@
-/**
- * 主题同步。
- *
- * 为什么需要这一层（这是最初版本的缺陷）：宿主**不会**把它的 CSS 变量注入
- * 插件页 —— 插件页是独立的沙箱文档，`--bg` / `--fg` 在那里根本不存在，之前
- * 的样式与 xterm 主题因此永远回落到硬编码的深色值，浅色主题下必然对不上。
- *
- * 宿主真正提供的是两条明确信号：
- *   · `app.getAppearance()`（可 invoke）返回 `{ base: "light" | "dark" | "system", … }`
- *   · `pluginBridge.on("appearance:changed", …)` 推送同一个结构
- * 所以本模块把这些信号翻译成：
- *   1. `<html data-base="light|dark">` —— 样式表据此切换整套变量；
- *   2. `<html data-theme-preference="…">` —— 仅在排障时需要知道是跟随系统还是显式主题；
- *   3. 一组**本插件自己定义**的完整调色板（不依赖宿主变量），交给 xterm 与 CSS。
- *
- * `base === "system"` 时用 `prefers-color-scheme` 判定 —— 与宿主自己
- * （builtinWindowBackground / applyAppearance）用的是同一条规则，因此两边一致。
- */
+/** 面板是独立文档，宿主通过外观通道下发主题样式表及覆盖变量。 */
+const CACHE_KEY = "cc.fee.pi-terminal.appearance.v1";
+let themeStyle: HTMLStyleElement | undefined;
+const ownedTokens = new Set<string>();
 
 export type BaseTheme = "light" | "dark";
 
@@ -23,6 +9,9 @@ export interface Appearance {
   /** 宿主给的原始偏好（可能是 `system` 或 `plugin:<id>`）。 */
   theme?: string;
   base?: string;
+  tokens?: Record<string, string>;
+  pluginTheme?: { css: string } | null;
+  pluginThemeCss?: string;
   /**
    * 应用当前语言（BCP-47）。宿主把它和外观放在同一个载荷里下发，
    * 所以插件不需要为语言另开一条通道。
@@ -34,6 +23,8 @@ export interface Appearance {
 export function resolveBase(appearance: Appearance | null | undefined): BaseTheme {
   const base = appearance?.base;
   if (base === "light" || base === "dark") return base;
+  const theme = appearance?.theme;
+  if (theme === "light" || theme === "dark") return theme;
   return prefersLight() ? "light" : "dark";
 }
 
@@ -45,13 +36,51 @@ function prefersLight(): boolean {
   }
 }
 
-/** 把 base 写到 <html> 上：样式表与 xterm 都读它。 */
+/** 首屏不等异步桥接；只回放上次实际生效的配色。 */
+export function restoreAppearance(): void {
+  let cached: Appearance | null = null;
+  try {
+    cached = JSON.parse(localStorage.getItem(CACHE_KEY) ?? "null");
+  } catch {
+    // 沙箱可能禁用存储，仍可使用实时外观。
+  }
+  paint(resolveBase(cached), cached);
+}
+
 export function applyBase(base: BaseTheme, appearance?: Appearance | null): void {
+  paint(base, appearance);
+  if (!appearance) return;
+  try {
+    const { theme, tokens } = appearance;
+    const pluginThemeCss = appearance.pluginTheme?.css ?? appearance.pluginThemeCss;
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ base, theme, tokens, pluginThemeCss }));
+  } catch {
+    // 缓存失败不影响本次渲染。
+  }
+}
+
+function paint(base: BaseTheme, appearance?: Appearance | null): void {
   const root = document.documentElement;
   root.dataset.base = base;
-  // 让浏览器原生控件（滚动条、表单控件、自动填充）也跟着切。
+  root.dataset.theme = base;
+  root.dataset.themePreference = appearance?.theme ?? appearance?.base ?? "system";
   root.style.colorScheme = base;
-  if (appearance?.theme) root.dataset.themePreference = appearance.theme;
+
+  const css = appearance?.pluginTheme?.css ?? appearance?.pluginThemeCss;
+  if (css) {
+    themeStyle ??= document.head.appendChild(document.createElement("style"));
+    themeStyle.textContent = css;
+  } else {
+    themeStyle?.remove();
+    themeStyle = undefined;
+  }
+  for (const name of ownedTokens) root.style.removeProperty(name);
+  ownedTokens.clear();
+  for (const [name, value] of Object.entries(appearance?.tokens ?? {})) {
+    if (!name.startsWith("--") || typeof value !== "string") continue;
+    root.style.setProperty(name, value);
+    ownedTokens.add(name);
+  }
 }
 
 /** 当前生效的 base（读 DOM，保证与样式表看到的是同一个值）。 */
@@ -145,7 +174,32 @@ export function paletteFor(base: BaseTheme): Palette {
   return base === "light" ? { ...LIGHT } : { ...DARK };
 }
 
-/** 当前 base 对应的 xterm 主题。 */
-export function currentTheme(): Palette {
-  return paletteFor(currentBase());
+/** CSS 可能是嵌套变量、color-mix 或广色域颜色；转成 xterm 能读的 sRGB。 */
+export function currentTheme(base = currentBase()): Palette {
+  const palette = paletteFor(base);
+  const style = getComputedStyle(document.documentElement);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return palette;
+  const color = (name: string, fallback: string): string => {
+    const value = style.getPropertyValue(name).trim();
+    if (!value) return fallback;
+    if (/^#[\da-f]{6}$/i.test(value)) return value;
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = fallback;
+    ctx.fillStyle = value;
+    ctx.fillRect(0, 0, 1, 1);
+    const pixel = ctx.getImageData(0, 0, 1, 1).data;
+    return "#" + Array.from(pixel.subarray(0, pixel[3] === 255 ? 3 : 4), c => c.toString(16).padStart(2, "0")).join("");
+  };
+  const background = color("--term-inset", palette.background);
+  return {
+    ...palette,
+    background,
+    foreground: color("--term-fg", palette.foreground),
+    cursor: color("--term-accent", palette.cursor),
+    cursorAccent: color("--term-on-accent", background),
+    selectionBackground: color("--term-selection", palette.selectionBackground),
+  };
 }

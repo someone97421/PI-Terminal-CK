@@ -63,6 +63,7 @@ async function call<T>(channel: string, payload?: Record<string, unknown>): Prom
 }
 
 export interface OpenSessionResult {
+  project: string;
   session: SessionSummary;
   relay: RelayInfo | null;
 }
@@ -76,7 +77,7 @@ export const api = {
       environment: EnvironmentDiagnostics;
     }>(CHANNELS.ping),
 
-  listSessions: () => call<{ sessions: SessionSummary[] }>(CHANNELS.sessionsList),
+  listSessions: () => call<{ project: string; sessions: SessionSummary[] }>(CHANNELS.sessionsList),
 
   openSession: (input: { kind: "local" | "ssh"; cols: number; rows: number; profileId?: string; title?: string }) =>
     call<OpenSessionResult>(CHANNELS.sessionOpen, input),
@@ -187,6 +188,7 @@ export const api = {
     return typeof raw === "string" ? raw : null;
   },
 
+  onWorkspaceChanged: (handler: () => void) => bridge().on("workspace:changed", handler),
   onAppearanceChanged: (handler: (appearance: unknown) => void) =>
     bridge().on("appearance:changed", handler),
 };

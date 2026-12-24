@@ -13,7 +13,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 
-import { currentTheme, paletteFor, type BaseTheme } from "./theme.js";
+import { currentTheme, type BaseTheme } from "./theme.js";
 
 export interface TerminalHandle {
   readonly term: Terminal;
@@ -56,12 +56,23 @@ export interface TerminalOptions {
   shouldHandleKey?: (event: KeyboardEvent) => boolean;
 }
 
+function terminalFont(family: string) {
+  const style = getComputedStyle(document.documentElement);
+  const fontWeight = Number(style.getPropertyValue("--appearance-code-weight")) || 400;
+  return {
+    fontFamily: family || style.getPropertyValue("--term-mono").trim() || "monospace",
+    fontWeight,
+    fontWeightBold: Math.min(1000, fontWeight + 200),
+  };
+}
+
 export function createTerminal(options: TerminalOptions): TerminalHandle {
+  let family = options.fontFamily;
   const term = new Terminal({
     // 6.x 默认就是 DOM 渲染器；这里不注册任何 renderer addon，保持这个默认。
     convertEol: false,
     cursorBlink: options.cursorBlink,
-    fontFamily: options.fontFamily || undefined,
+    ...terminalFont(family),
     fontSize: options.fontSize,
     lineHeight: 1.25,
     letterSpacing: 0,
@@ -71,6 +82,8 @@ export function createTerminal(options: TerminalOptions): TerminalHandle {
     allowTransparency: false,
     allowProposedApi: false,
     theme: currentTheme(),
+    // 自定义底色可能与 ANSI 调色板的某些颜色接近。
+    minimumContrastRatio: 4.5,
   });
 
   const fit = new FitAddon();
@@ -147,21 +160,19 @@ export function createTerminal(options: TerminalOptions): TerminalHandle {
     },
 
     setBaseTheme(base) {
-      // 只改 theme 选项：xterm 会重绘现有内容，滚动缓冲与正在跑的程序都不受影响。
-      term.options.theme = paletteFor(base);
+      term.options.theme = currentTheme(base);
+      Object.assign(term.options, terminalFont(family));
     },
 
     applyOptions(next) {
       // 只改选项，不重建 terminal：重建会丢掉滚动缓冲并杀掉正在跑的程序。
       if (typeof next.fontSize === "number") term.options.fontSize = next.fontSize;
-      if (typeof next.fontFamily === "string") term.options.fontFamily = next.fontFamily || undefined;
-      if (typeof next.cursorBlink === "boolean") term.options.cursorBlink = next.cursorBlink;
-      // 字号变了 ⇒ 每个字符格子的宽高都变了，必须重新量一次网格。
-      try {
-        fit.fit();
-      } catch {
-        /* 容器还没有尺寸 */
+      if (typeof next.fontFamily === "string") {
+        family = next.fontFamily;
+        Object.assign(term.options, terminalFont(family));
       }
+      if (typeof next.cursorBlink === "boolean") term.options.cursorBlink = next.cursorBlink;
+      // 调用方统一 refit 并回传尺寸；在这里提前 fit 会吞掉网格变化。
     },
 
     dispose() {
@@ -174,10 +185,7 @@ export function createTerminal(options: TerminalOptions): TerminalHandle {
   };
 }
 
-/**
- * 兼容导出：早期版本从这里读主题。
- * 现在颜色由 theme.ts 决定（宿主不向插件页注入 CSS 变量，读变量永远拿到空值）。
- */
+/** 兼容早期视图的主题读取入口。 */
 export function readTheme(): Record<string, string | undefined> {
   return currentTheme();
 }

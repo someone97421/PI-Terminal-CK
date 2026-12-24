@@ -210,7 +210,8 @@ async function pickCwd(settings: AppSettings, deps: FactoryDeps, override?: stri
   }
   if (settings.defaultCwdMode === "home") return homedir();
   const root = await deps.workspaceRoot().catch(() => null);
-  return root || homedir();
+  // 远程或虚拟项目的标识仍用于隔离，但不能作为本地 Shell 的工作目录。
+  return root && isAbsoluteLocal(root) ? root : homedir();
 }
 
 /** Windows 的 `C:\\x` 与 POSIX 的 `/x` 都算绝对路径。 */

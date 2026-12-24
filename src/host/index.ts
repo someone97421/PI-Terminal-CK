@@ -23,6 +23,7 @@ import { createChannels } from "./channels.js";
 import { createSessionFactory, probeSshProfile } from "./factory.js";
 import { RelayServer } from "./relay/server.js";
 import { SessionRegistry } from "./sessions.js";
+import { inWorkspace, workspace, workspaceKey } from "./workspace.js";
 import { DEFAULT_SETTINGS, sanitizeSettings } from "./settings.js";
 import { SecretStore } from "./ssh/secrets.js";
 import { ProfileStore } from "./ssh/profiles.js";
@@ -146,7 +147,7 @@ export async function onLoad(): Promise<void> {
       dataDir,
       profiles,
       secrets,
-      workspaceRoot: async () => (await pi.workspace.get().catch(() => null))?.path ?? null,
+      workspaceRoot: async () => workspace.getStore()?.root ?? null,
       askHostKey: (input) => requestHostKey(input.host, input.port, input.fingerprint),
       audit: (event, detail) => void audit.write(event, detail),
     }),
@@ -358,7 +359,7 @@ export async function onUnload(): Promise<void> {
   state = null;
   if (!current) return;
 
-  await current.registry.closeAll().catch(() => undefined);
+  await current.registry.shutdown().catch(() => undefined);
   await current.relay.stop().catch(() => undefined);
   for (const name of current.registeredTools) {
     await pi.agent.unregisterTool(name).catch(() => undefined);
@@ -380,6 +381,10 @@ export async function onPanelInvoke(channel: string, payload: unknown): Promise<
   if (!current) {
     return { ok: false, code: "INTERNAL", message: "the terminal plugin is not loaded" };
   }
+  return inWorkspace(() => invokeInWorkspace(current, channel, payload));
+}
+
+async function invokeInWorkspace(current: PluginState, channel: string, payload: unknown): Promise<unknown> {
   // 主机指纹的最终决定必须回到正在等待的那次连接上，而不是只记一笔审计。
   if (channel === "term.hostkey.decide") {
     const payloadRecord = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
@@ -414,7 +419,7 @@ async function registerCommands(current: PluginState): Promise<void> {
       title: "PI-Terminal: Close All Sessions",
       keywords: ["close", "all", "关闭", "全部"],
       run: async () => {
-        const count = await current.closeAllSessions();
+        const count = await inWorkspace(current.closeAllSessions);
         await pi.ui.showToast(`Closed ${count} terminal session(s)`, "info").catch(() => undefined);
       },
     },
@@ -498,7 +503,7 @@ async function registerTools(current: PluginState): Promise<void> {
         description: tool.declaration.description,
         risk: tool.declaration.risk,
         schema: tool.declaration.schema,
-        execute: (args: Record<string, unknown>) => tool.execute(args ?? {}),
+        execute: (args: Record<string, unknown>) => inWorkspace(() => tool.execute(args ?? {})),
       });
       current.registeredTools.push(tool.declaration.name);
     } catch (error) {
@@ -532,7 +537,7 @@ function asSshTransport(value: unknown): SshTransport | null {
  * 20s 后按拒绝处理 —— 拒绝是安全的那一侧。
  */
 function requestHostKey(host: string, port: number, fingerprint: string): Promise<boolean> {
-  const key = `${host}:${port}:${fingerprint}`;
+  const key = JSON.stringify([workspaceKey(), host, port, fingerprint]);
   return new Promise<boolean>((resolve) => {
     const waiters = pendingHostKey.get(key) ?? new Set();
     pendingHostKey.set(key, waiters);
@@ -567,7 +572,7 @@ export const requestHostKeyForTest = requestHostKey;
  * 只有一个。返回是否真的有人被唤醒（没有的话说明已超时或重复提交）。
  */
 export function resolveHostKeyDecision(host: string, port: number, fingerprint: string, accepted: boolean): boolean {
-  const key = `${host}:${port}:${fingerprint}`;
+  const key = JSON.stringify([workspaceKey(), host, port, fingerprint]);
   const waiters = pendingHostKey.get(key);
   if (!waiters || waiters.size === 0) return false;
   pendingHostKey.delete(key);

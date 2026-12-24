@@ -1,6 +1,6 @@
 {
   "name": "pi-terminal",
-  "version": "1.0.0",
+  "version": "1.0.1-ck.1",
   "private": true,
   "description": "PI-Desktop terminal plugin: local shells, SSH sessions, session management, and agent read/write plus SFTP upload/download over xterm.js + ssh2 + ssh2-sftp-client + fancy-pty.",
   "license": "Apache-2.0",
@@ -13,12 +13,13 @@
   "type": "commonjs",
   "scripts": {
     "build": "node build.mjs",
+    "builtin": "npm run build && node scripts/package.mjs --builtin",
     "watch": "node build.mjs --watch",
     "test": "node scripts/build-test.mjs && node --test test/*.test.mjs",
     "package": "npm run build && node scripts/package.mjs",
     "typecheck": "tsc --noEmit",
     "install-check": "node scripts/install-check.mjs",
-    "verify": "npm run typecheck && npm run build && npm test && node scripts/build-env-test.mjs && node scripts/path-check.mjs && node scripts/smoke.mjs && node scripts/build-ssh-test.mjs && node scripts/ssh-smoke.mjs && node scripts/jump-check.cjs && node scripts/sftp-check.mjs && node scripts/hostkey-confirm-check.mjs && node scripts/hostkey-concurrent-check.mjs && node scripts/secrets-remove-check.cjs && node scripts/profile-edit-check.mjs && node scripts/host-load-check.mjs && node scripts/install-check.mjs && npm run package && node scripts/package-check.mjs && node scripts/verify-store-zip.mjs dist/pi-terminal-1.0.0.piplug && node scripts/bundle-run-check.mjs dist/pi-terminal-1.0.0.piplug"
+    "verify": "npm run typecheck && npm run build && npm test && node scripts/build-env-test.mjs && node scripts/path-check.mjs && node scripts/smoke.mjs && node scripts/build-ssh-test.mjs && node scripts/ssh-smoke.mjs && node scripts/jump-check.cjs && node scripts/sftp-check.mjs && node scripts/hostkey-confirm-check.mjs && node scripts/hostkey-concurrent-check.mjs && node scripts/secrets-remove-check.cjs && node scripts/profile-edit-check.mjs && node scripts/host-load-check.mjs && node scripts/install-check.mjs && npm run package && node scripts/package-check.mjs && node scripts/verify-store-zip.mjs dist/pi-terminal-1.0.1-ck.1.piplug && node scripts/bundle-run-check.mjs"
   },
   "dependencies": {
     "@particle-academy/fancy-pty": "0.2.0",

@@ -16,7 +16,7 @@ import { createTerminal, type TerminalHandle } from "./terminal.js";
 import { canvasMeasure, pickMonospaceFamilies } from "./fonts.js";
 import { relayMux } from "./relay-mux.js";
 import { DEFAULT_SETTINGS } from "../host/settings.js";
-import { applyBase, currentBase, resolveBase, type Appearance } from "./theme.js";
+import { applyBase, currentBase, resolveBase, restoreAppearance, type Appearance } from "./theme.js";
 import {
   buildProfileForm,
   fillGroupSuggestions,
@@ -98,8 +98,10 @@ const dom = {
   hostsBtn: null as HTMLButtonElement | null,
 };
 
+let currentProject: string | undefined;
 let sessionSyncTimer: number | null = null;
 let sessionSyncInFlight = false;
+let workspaceRefreshPending = false;
 let lastSessionSyncError = "";
 /**
  * 每个会话「在服务端列表里连续缺失」的次数。
@@ -137,9 +139,12 @@ export async function boot(): Promise<void> {
   if (!root) throw new Error("#root is missing");
   dom.root = root;
 
-  // 语言要在**任何文案渲染之前**就位：先问宿主，再画界面，避免先闪一下英文。
-  await syncLocale();
+  // 先应用同一份外观和语言，再绘制面板、创建终端。
+  const initial = (await api.getAppearance().catch(() => null)) as Appearance | null;
+  if (initial) applyAppearance(initial);
+  await syncLocale(initial);
   renderShell();
+  watchAppearance();
 
   try {
     const settings = await api.getSettings();
@@ -155,7 +160,8 @@ export async function boot(): Promise<void> {
   startSettingsPoll();
 
   try {
-    const { sessions } = await api.listSessions();
+    const { project, sessions } = await api.listSessions();
+    currentProject = project;
     for (const summary of sessions) {
       state.sessions.set(summary.id, {
         summary,
@@ -168,7 +174,7 @@ export async function boot(): Promise<void> {
     }
     // 面板可能是「重开」的：这时已有一个连接在等确认，摘要里带着 hostKeyPending。
     applyPendingHostKey(sessions);
-    const running = sessions.find((session) => session.status === "running") ?? sessions[0];
+    const running = sessions.find(session => session.active) ?? sessions.find(session => session.status === "running") ?? sessions[0];
     if (running) await activate(running.id);
   } catch (error) {
     setStatus(t("status.hostsLoadFailed", { message: messageOf(error) }), "error");
@@ -181,7 +187,12 @@ export async function boot(): Promise<void> {
     state.profiles = [];
   }
 
-  await syncAppearance();
+  renderTabs();
+  renderEmptyState();
+  startSessionSync();
+}
+
+function watchAppearance(): void {
   api.onAppearanceChanged((appearance) => {
     applyAppearance(appearance as Appearance | null);
     // 语言也随这个载荷到达：变了就整体重绘（终端字节流不动）。
@@ -189,19 +200,15 @@ export async function boot(): Promise<void> {
       if (changed) rerenderForLocale();
     });
   });
-  // 显式跟随系统：宿主 base=system 时它自己也用这条规则，监听它才真正「一致」。
+  // 跟随系统时也要重读完整配色，不能用只有 base 的对象覆盖宿主变量。
   try {
     window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
       if (document.documentElement.dataset.themePreference !== "system") return;
-      applyAppearance({ base: "system" });
+      void api.getAppearance().then((next) => applyAppearance(next as Appearance | null), () => applyAppearance(null));
     });
   } catch {
     /* 老内核没有 addEventListener 版本，静默跳过 */
   }
-
-  renderTabs();
-  renderEmptyState();
-  startSessionSync();
 }
 
 /**
@@ -215,12 +222,6 @@ export async function boot(): Promise<void> {
 async function syncLocale(appearance?: Appearance | null): Promise<boolean> {
   const fromAppearance = typeof appearance?.locale === "string" ? appearance.locale : "";
   let raw = fromAppearance;
-  if (!raw) {
-    // 外观载荷里没有 locale（旧宿主）：单独问一次。
-    const answer = await api.getAppearance().catch(() => null);
-    const asRecord = answer && typeof answer === "object" ? (answer as Record<string, unknown>) : null;
-    raw = typeof asRecord?.locale === "string" ? asRecord.locale : "";
-  }
   if (!raw) raw = await api.getLocale().catch(() => "");
   return setLocale(resolveLocale(raw || navigator.language));
 }
@@ -290,12 +291,7 @@ function renderShell(): void {
 
   root.append(header, stage, status, overlay);
 
-  const observer = new ResizeObserver(() => {
-    const view = state.activeId ? state.sessions.get(state.activeId) : null;
-    if (!view?.terminal) return;
-    const size = view.terminal.refit();
-    if (size) void api.resize(view.summary.id, size.cols, size.rows).catch(() => undefined);
-  });
+  const observer = new ResizeObserver(refitActive);
   observer.observe(stage);
 
   if (!shortcutsInstalled) {
@@ -651,13 +647,26 @@ async function activate(id: string): Promise<void> {
 function startSessionSync(): void {
   if (sessionSyncTimer !== null) return;
   sessionSyncTimer = window.setInterval(() => void syncSessions(), 1000);
+  document.addEventListener("visibilitychange", () => void syncSessions());
+  api.onWorkspaceChanged(() => {
+    workspaceRefreshPending = true;
+    void syncSessions();
+  });
 }
 
 async function syncSessions(): Promise<void> {
   if (sessionSyncInFlight || document.hidden) return;
   sessionSyncInFlight = true;
+  workspaceRefreshPending = false;
   try {
-    const { sessions } = await api.listSessions();
+    const { project, sessions } = await api.listSessions();
+    if (workspaceRefreshPending) return;
+    const switched = currentProject !== project;
+    currentProject = project;
+    if (switched) {
+      lastOpenError = "";
+      applyPendingHostKey([]);
+    }
     const liveIds = new Set(sessions.map((session) => session.id));
     const added: SessionView[] = [];
     let changed = false;
@@ -724,10 +733,11 @@ async function syncSessions(): Promise<void> {
         missingCount.delete(id);
         continue;
       }
-      if (Date.now() - view.summary.createdAt < MISSING_GRACE_MS) continue;
+      // 切换项目时立即摘掉旧视图，保留后台 PTY，不等待缺失宽限期。
+      if (!switched && Date.now() - view.summary.createdAt < MISSING_GRACE_MS) continue;
 
       const misses = (missingCount.get(id) ?? 0) + 1;
-      if (misses < MISSING_TOLERANCE) {
+      if (!switched && misses < MISSING_TOLERANCE) {
         missingCount.set(id, misses);
         continue;
       }
@@ -746,6 +756,10 @@ async function syncSessions(): Promise<void> {
 
     if (activeRemoved) state.activeId = null;
     renderTabs();
+    if (state.pane !== "terminal") {
+      if (switched && dom.status) dom.status.textContent = "";
+      return;
+    }
     if (state.sessions.size === 0) {
       renderEmptyState();
       // 不要把状态条清空：它此刻很可能正显示「无法启动本地终端：…」。
@@ -755,7 +769,7 @@ async function syncSessions(): Promise<void> {
       return;
     }
     if (!state.activeId) {
-      const next = [...state.sessions.keys()].pop();
+      const next = sessions.find(session => session.active && state.sessions.has(session.id))?.id ?? [...state.sessions.keys()].pop();
       if (next) await activate(next);
       return;
     }
@@ -772,6 +786,7 @@ async function syncSessions(): Promise<void> {
     }
   } finally {
     sessionSyncInFlight = false;
+    if (workspaceRefreshPending) void syncSessions();
   }
 }
 
@@ -1003,22 +1018,14 @@ async function writeClipboardViaHost(text: string): Promise<boolean> {
   }
 }
 
-/* ── 主题 ─────────────────────────────────────────────────────────────── */
-
-/**
- * 启动时同步一次：先问宿主当前外观，拿不到就退回系统配色偏好。
- *
- * 这一步不能省：`appearance:changed` 只在**变化时**推送，插件视图第一次打开
- * 时不会收到它，只能主动问一次，否则浅色主题下会先闪一下深色。
- */
-async function syncAppearance(): Promise<void> {
-  try {
-    const appearance = (await api.getAppearance()) as Appearance | null;
-    applyAppearance(appearance);
-  } catch {
-    applyAppearance(null);
-  }
+function refitActive(): void {
+  const view = state.activeId ? state.sessions.get(state.activeId) : null;
+  if (!view?.terminal || view.element?.hidden) return;
+  const size = view.terminal.refit();
+  if (size) void api.resize(view.summary.id, size.cols, size.rows).catch(() => undefined);
 }
+
+/* ── 主题 ─────────────────────────────────────────────────────────────── */
 
 /** 把一次外观信号落到 DOM 与所有终端上。 */
 function applyAppearance(appearance: Appearance | null): void {
@@ -1027,6 +1034,7 @@ function applyAppearance(appearance: Appearance | null): void {
   for (const view of state.sessions.values()) {
     view.terminal?.setBaseTheme(base);
   }
+  refitActive();
 }
 
 /* ── 会话动作 ─────────────────────────────────────────────────────────── */
@@ -1043,6 +1051,8 @@ async function openLocal(): Promise<void> {
   const rows = view?.terminal?.term.rows ?? 30;
   try {
     const result: OpenSessionResult = await api.openSession({ kind: "local", cols, rows });
+    currentProject ??= result.project;
+    if (result.project !== currentProject) return void syncSessions();
     lastOpenError = "";
     addSession(result);
     await activate(result.session.id);
@@ -1095,6 +1105,8 @@ async function connectProfile(profileId: string): Promise<void> {
   setStatus(t("status.connecting"), "info");
   try {
     const result = await api.openSession({ kind: "ssh", cols, rows, profileId });
+    currentProject ??= result.project;
+    if (result.project !== currentProject) return void syncSessions();
     addSession(result);
     await activate(result.session.id);
   } catch (error) {
@@ -1456,9 +1468,13 @@ function showTerminalPane(): void {
     return;
   }
   const active = state.activeId ? state.sessions.get(state.activeId) : null;
+  if (!active) {
+    const next = [...state.sessions.values()].find(view => view.summary.active) ?? [...state.sessions.values()].pop();
+    if (next) void activate(next.summary.id);
+    return;
+  }
   active?.terminal?.focus();
-  const size = active?.terminal?.refit();
-  if (size && active) void api.resize(active.summary.id, size.cols, size.rows).catch(() => undefined);
+  refitActive();
 }
 
 /** 「主机」固定入口：再点一次回到终端（同一个按钮来回切，不额外占位置）。 */
@@ -2007,6 +2023,8 @@ function messageOf(error: unknown): string {
 
 /** 供排障使用：宿主 devtools 里可以直接看视图状态。 */
 (window as unknown as { piTerminal?: unknown }).piTerminal = { state, api };
+
+restoreAppearance();
 
 /* 入口：DOM 就绪后启动；失败时把错误显示在页面上而不是只打控制台。 */
 if (document.readyState === "loading") {

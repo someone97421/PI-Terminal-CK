@@ -17,5 +17,6 @@ export { normalizeFamilies } from "../src/host/fonts.js";
 export { coerceSettingsPatch, SETTINGS_KEYS } from "../src/host/settings.js";
 export { normalizeProfileInput } from "../src/host/ssh/profiles.js";
 export { SessionRegistry } from "../src/host/sessions.js";
+export { workspace } from "../src/host/workspace.js";
 export { pickMonospaceFamilies } from "../src/view/fonts.js";
 export { KnownHosts } from "../src/host/ssh/known-hosts.js";

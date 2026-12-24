@@ -110,6 +110,15 @@ export function environmentDiagnostics(): {
 /** 构造子进程环境：继承 + 合并系统 PATH + 终端必需变量。 */
 export async function buildEnv(options: BuildEnvOptions = {}): Promise<Record<string, string | undefined>> {
   const env: Record<string, string | undefined> = { ...process.env };
+  // 统一 Windows 键名，避免空白值阻止注册表补齐，或生成重复的 PathExt/PATHEXT。
+  if (process.platform === "win32") {
+    for (const key of Object.keys(env)) {
+      if (key.toUpperCase() !== "PATHEXT") continue;
+      const value = env[key];
+      delete env[key];
+      if (value?.trim()) env.PATHEXT = value;
+    }
+  }
   const pathEntries = Object.entries(env).filter(([key]) => key.toLowerCase() === "path");
   let pathValue: string | undefined;
   for (const [, value] of pathEntries) {
@@ -238,8 +247,9 @@ export async function buildEnv(options: BuildEnvOptions = {}): Promise<Record<st
  * 比较时在 Windows 上忽略大小写与结尾分隔符 —— `C:\Tools\` 与 `c:\tools`
  * 是同一条，重复追加只会让 PATH 无限增长。
  */
-export function mergePathLists(current: string | undefined, extra: string): string {
-  const keyword = process.platform === "win32" ? ";" : ":";
+export function mergePathLists(current: string | undefined, extra: string, platform = process.platform): string {
+  const windows = platform === "win32";
+  const keyword = windows ? ";" : ":";
   const seen = new Set<string>();
   const out: string[] = [];
   const push = (value: string): void => {
@@ -250,8 +260,8 @@ export function mergePathLists(current: string | undefined, extra: string): stri
     const trimmed = expandEnvRefs(value.trim());
     if (!trimmed) return;
     // 展开后仍带 %VAR% 说明这个变量在子进程里根本不存在，丢弃该条目。
-    if (process.platform === "win32" && /%[^%]+%/.test(trimmed)) return;
-    const key = normalizeEntry(trimmed);
+    if (windows && /%[^%]+%/.test(trimmed)) return;
+    const key = windows ? trimmed.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase() : trimmed.replace(/\/+$/, "");
     if (seen.has(key)) return;
     seen.add(key);
     out.push(trimmed);
@@ -259,11 +269,6 @@ export function mergePathLists(current: string | undefined, extra: string): stri
   for (const entry of (current ?? "").split(keyword)) push(entry);
   for (const entry of extra.split(keyword)) push(entry);
   return out.join(keyword);
-}
-
-function normalizeEntry(entry: string): string {
-  const unified = entry.replace(/[\\/]+$/, "").replace(/\//g, "\\");
-  return process.platform === "win32" ? unified.toLowerCase() : unified;
 }
 
 /**

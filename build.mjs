@@ -51,10 +51,8 @@ async function run() {
     format: "cjs",
     target: "node20",
     // 宿主的 sidecar 是 Node 环境：node: 内置模块保持外部，其余依赖必须自带。
-    // ssh2 有两个**可选**原生加速依赖（cpu-features / nan）。它们只是 key
-    // 派生加速，缺失时 ssh2 会走纯 JS 实现，因此保持外部并让 Node 在运行时
-    // 解析失败即可 —— 打包进来反而会增加一次原生模块加载失败的风险。
-    external: ["node:*", "electron", "cpu-features", "nan"],
+    // ssh2 可选的本机加速模块不能打进跨平台包，缺失时 ssh2 自行使用 JS 实现。
+    external: ["node:*", "electron", "cpu-features", "nan", "*.node"],
     // 源码里用 ".js" 后缀导入 TypeScript 文件（NodeNext 的正确写法），
     // esbuild 需要显式告知这一步重写。
     resolveExtensions: [".ts", ".tsx", ".js", ".mjs", ".json"],

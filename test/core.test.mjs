@@ -46,6 +46,7 @@ import {
   SETTINGS_KEYS,
   normalizeProfileInput,
   SessionRegistry,
+  workspace,
   pickMonospaceFamilies,
 } from "./.build/test-bundle.mjs";
 
@@ -392,21 +393,17 @@ test("resolveBase: system / 缺失 / 伪造值都回落到系统配色偏好", (
 /* ── PATH 合并（系统 PATH 自动加载）────────────────────────────────────── */
 
 test("mergePathLists: 进程条目优先，系统条目补在后面", () => {
-  const merged = mergePathLists("C:\A;C:\B", "C:\B;C:\C");
-  const parts = merged.split(";");
-  assert.deepEqual(parts, ["C:\A", "C:\B", "C:\C"]);
+  assert.equal(mergePathLists("/A:/B", "/B:/C", "darwin"), "/A:/B:/C");
+  assert.equal(mergePathLists("C:\\A;C:\\B", "C:\\B;C:\\C", "win32"), "C:\\A;C:\\B;C:\\C");
 });
 
 test("mergePathLists: 去重忽略大小写与结尾反斜杠（Windows 语义）", () => {
-  const merged = mergePathLists("C:\Tools\\", "c:\tools;C:\Other");
-  const parts = merged.toLowerCase();
-  // 同一条只保留一次；大小写不同不该追加第二份。
-  assert.equal(parts.split(";").filter((p) => p.replace(/\+$/, "") === "c:\tools").length, 1);
-  assert.ok(parts.includes("c:\other"));
+  const merged = mergePathLists("C:\\Tools\\", "c:\\tools;C:\\Other", "win32");
+  assert.equal(merged, "C:\\Tools\\;C:\\Other");
 });
 
 test("mergePathLists: 空当前值也能只要系统条目", () => {
-  assert.equal(mergePathLists(undefined, "C:\Only"), "C:\Only");
+  assert.equal(mergePathLists(undefined, "C:\\Only", "win32"), "C:\\Only");
   assert.equal(mergePathLists("", ""), "");
 });
 
@@ -684,6 +681,31 @@ test("SessionRegistry: setActive 标记当前会话，关闭时自动清除", as
   await registry.close(first.id);
   assert.equal(registry.list().filter((s) => s.active).length, 0, "closing the active session clears the flag");
   await registry.closeAll();
+});
+
+test("同目录的不同项目并发建会话，读写和关闭互不影响，卸载回收全部", async () => {
+  const killed = [];
+  const registry = new SessionRegistry(async ({ handle, id }) => {
+    handle.describe({ cwd: "/shared" });
+    handle.setStatus("running");
+    return { transport: { kind: "local", kill: async () => killed.push(id) } };
+  }, { maxSessions: 2, bufferBytes: 65536, coalesceMs: 0 });
+  const run = (key, fn) => workspace.run({ key, root: "/shared" }, fn);
+  const [a, b] = await Promise.all(["a", "b"].map(key => run(key, async () => {
+    const { id } = await registry.open({ kind: "local", cols: 80, rows: 24 });
+    registry.setActive(id);
+    return id;
+  })));
+  await run("a", async () => {
+    assert.deepEqual(registry.ids(), [a]);
+    assert.equal(registry.transportFor(b), null);
+    assert.throws(() => registry.write(b, Buffer.from("x")), { code: "NOT_FOUND" });
+    await registry.closeAll();
+  });
+  assert.deepEqual(killed, [a]);
+  run("b", () => assert.equal(registry.activeSessionId, b));
+  await registry.shutdown();
+  assert.deepEqual(killed, [a, b]);
 });
 
 /* ── 连接自检不占会话名额 ─────────────────────────────────────────────── */

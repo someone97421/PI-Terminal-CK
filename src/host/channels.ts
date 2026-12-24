@@ -18,6 +18,7 @@ import type {
 } from "../protocol.js";
 import { CHANNELS, MAX_CHUNK_BYTES } from "../protocol.js";
 import type { SessionRegistry } from "./sessions.js";
+import { workspaceKey } from "./workspace.js";
 import { normalizeProfileInput } from "./ssh/profiles.js";
 import type { ProfileStore } from "./ssh/profiles.js";
 import type { SecretStore } from "./ssh/secrets.js";
@@ -68,7 +69,7 @@ export function createChannels(deps: ChannelDeps): (channel: string, payload: un
       environment: environmentDiagnostics(),
     }),
 
-    [CHANNELS.sessionsList]: async () => ({ ok: true, sessions: deps.registry.list() }),
+    [CHANNELS.sessionsList]: async () => ({ ok: true, project: workspaceKey(), sessions: deps.registry.list() }),
 
     [CHANNELS.sessionOpen]: async (payload) => {
       const kind = payload.kind === "ssh" ? "ssh" : "local";
@@ -83,7 +84,7 @@ export function createChannels(deps: ChannelDeps): (channel: string, payload: un
       try {
         const session = await deps.openSession({ kind, cols, rows, profileId, title });
         const info = deps.relay.running ? deps.relay.grant(session.id) : null;
-        return { ok: true, session, relay: info };
+        return { ok: true, project: workspaceKey(), session, relay: info };
       } catch (error) {
         return fail(codeOf(error), messageOf(error));
       }
@@ -134,7 +135,7 @@ export function createChannels(deps: ChannelDeps): (channel: string, payload: un
           profileId: previous.profileId,
           title: previous.title,
         });
-        return { ok: true, session, relay: deps.relay.running ? deps.relay.grant(session.id) : null };
+        return { ok: true, project: workspaceKey(), session, relay: deps.relay.running ? deps.relay.grant(session.id) : null };
       } catch (error) {
         return fail(codeOf(error), messageOf(error));
       }

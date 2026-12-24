@@ -27,7 +27,7 @@
  * 产出：dist/pi-terminal-<version>.piplug 与同名 .sha256。
  */
 import { createHash } from "node:crypto";
-import { ZipEntry, createZipArchive } from "node:zlib";
+const builtin = process.argv.includes("--builtin");
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { mkdir, readFile, readdir, rm, stat, writeFile, cp, chmod } from "node:fs/promises";
@@ -149,11 +149,15 @@ await mkdir(stage, { recursive: true });
  */
 const CORE_ENTRY = "core.pi";
 const CORE_ENTRY_SHIM = `module.exports = require("./${CORE_ENTRY}");\n`;
-await writeFile(join(stage, CORE_ENTRY), await readFile(join(root, "main.js")));
-await writeFile(join(stage, "main.js"), CORE_ENTRY_SHIM, "utf8");
+if (builtin) {
+  await cp(join(root, "main.js"), join(stage, "main.js"));
+} else {
+  await writeFile(join(stage, CORE_ENTRY), await readFile(join(root, "main.js")));
+  await writeFile(join(stage, "main.js"), CORE_ENTRY_SHIM, "utf8");
+}
 await cp(join(root, "manifest.json"), join(stage, "manifest.json"));
 await cp(join(root, "views"), join(stage, "views"), { recursive: true });
-for (const extra of ["README.md", "LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md"]) {
+for (const extra of builtin ? ["LICENSE", "THIRD_PARTY_NOTICES.md"] : ["README.md", "LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md"]) {
   if (existsSync(join(root, extra))) await cp(join(root, extra), join(stage, extra));
 }
 await writeFile(
@@ -290,6 +294,10 @@ const localHelper = join(publishBin, `${process.platform}-${process.arch}`,
   process.platform === "win32" ? "fancy-pty-helper.exe" : "fancy-pty-helper");
 if (existsSync(localHelper)) console.log(`[package] local helper: ${relative(stage, localHelper)}`);
 else console.warn(`[package] no helper for this machine (${process.platform}-${process.arch}) — still packaged for the others`);
+
+// 桌面端直接分发 dist/stage，独立包由宿主 devkit 生成，不依赖新版 Node 的 ZIP API。
+if (builtin) process.exit(0);
+const { ZipEntry, createZipArchive } = await import("node:zlib");
 
 /* ── 4. 打 zip（node:zlib，仅存储，不带外层目录）────────────────────── */
 const outName = `pi-terminal-${manifest.version}.piplug`;

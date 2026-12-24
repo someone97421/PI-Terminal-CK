@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import { inflateRawSync } from "node:zlib";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const pluginPath = process.argv[2] ?? join(root, "dist", "pi-terminal-1.0.0.piplug");
+const pluginPath = process.argv[2] ?? join(root, "dist", `pi-terminal-${JSON.parse(await readFile(join(root, "package.json"), "utf8")).version}.piplug`);
 const hostSidecar = process.argv[3];
 
 const results = [];

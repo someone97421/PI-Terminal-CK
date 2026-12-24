@@ -8,6 +8,7 @@
  * 因此清单在这里生成，`build.mjs` 调用本文件产出根目录的 manifest.json。
  */
 import { TOOL_DECLARATIONS } from "./host/tools/declarations.js";
+import { version } from "../package.json";
 
 type Localized = string | { en: string; "zh-CN": string };
 
@@ -63,7 +64,7 @@ const manifest = {
   // 反向域名形式：cc.fee 是发布者命名空间，pi-terminal 是插件名。
   id: "cc.fee.pi-terminal",
   name,
-  version: "1.0.0",
+  version,
   description,
   author: "Sunrise",
   license: "Apache-2.0",

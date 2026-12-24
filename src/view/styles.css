@@ -1,53 +1,48 @@
-/**
- * 视图样式。
- *
- * ── 为什么是两套变量而不是 `var(--bg, …)` ──────────────────────────────────
- * 插件视图是**独立的沙箱文档**（`WebContentsView` + file://），宿主不会把它的
- * CSS 变量注入进来。早先写成 `var(--bg, #181818)` 的后果是：回退值永远生效，
- * 于是无论宿主是明是暗，终端面板都是深色 —— 这正是「面板与宿主不一致」的根因。
- *
- * 现在由 theme.ts 把宿主的 `app.getAppearance()` / `appearance:changed` 翻译成
- * `<html data-base="light|dark">`，这里为两种 base 各定义一整套变量，
- * 取值照抄宿主的深/浅两套面板色，因此两边看起来是同一个界面的一部分。
- */
-
-:root,
-:root[data-base="dark"] {
-  --term-bg: #181818;
-  --term-fg: #ffffff;
-  --term-surface: #1f1f1f;
-  --term-border: rgba(255, 255, 255, 0.14);
-  --term-hairline: rgba(255, 255, 255, 0.06);
-  --term-muted: rgba(255, 255, 255, 0.52);
-  --term-faint: rgba(255, 255, 255, 0.38);
-  --term-hover: color-mix(in oklab, #ffffff 6%, transparent);
-  --term-active: color-mix(in oklab, #ffffff 10%, transparent);
-  --term-accent: #ffffff;
-  --term-danger: #ff6764;
-  --term-warn: #e5c07b;
-  --term-info: #7fc4ff;
+/* 宿主覆盖变量来自 theme.ts；旧宿主和未设置的主题项使用本地深浅回退。 */
+:root {
+  color-scheme: dark;
+  --term-base-bg: #181818;
+  --term-base-fg: #fff;
+  --term-base-surface: #1f1f1f;
+  --term-danger: var(--ds-error, #ff6764);
+  --term-warn: var(--ds-warning, #e5c07b);
+  --term-info: var(--ds-info, #7fc4ff);
   --term-ssh: #b48ef0;
 }
 
 :root[data-base="light"] {
-  --term-bg: #fafafa;
-  --term-fg: #1a1c1f;
-  --term-surface: #ffffff;
-  --term-border: rgba(26, 28, 31, 0.12);
-  --term-hairline: rgba(26, 28, 31, 0.06);
-  --term-muted: #5d5d5d;
-  --term-faint: #9a9a9a;
-  --term-hover: color-mix(in oklab, #1a1c1f 5%, transparent);
-  --term-active: color-mix(in oklab, #1a1c1f 8%, transparent);
-  --term-accent: #1a1c1f;
-  --term-danger: #e02e2a;
-  --term-warn: #8a6d1f;
-  --term-info: #1f5fa8;
+  color-scheme: light;
+  --term-base-bg: #fafafa;
+  --term-base-fg: #1a1c1f;
+  --term-base-surface: #fff;
+  --term-danger: var(--ds-error, #c1272d);
+  --term-warn: var(--ds-warning, #8a6d1f);
+  --term-info: var(--ds-info, #1f5fa8);
   --term-ssh: #7a4bc4;
 }
 
 :root {
-  --term-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --term-bg: var(--ds-bg-primary, var(--term-base-bg));
+  --term-inset: var(--ds-bg-inset, var(--term-bg));
+  --term-surface: var(--ds-bg-secondary, var(--ds-bg-primary, var(--term-base-surface)));
+  --term-popup: var(--ds-bg-elevated-opaque, var(--ds-bg-elevated, var(--term-surface)));
+  --term-field: var(--ds-field-inset-bg, var(--term-bg));
+  --term-fg: var(--ds-text-primary, var(--term-base-fg));
+  --term-secondary: var(--ds-text-secondary, color-mix(in oklab, var(--term-fg) 78%, transparent));
+  --term-muted: var(--ds-text-muted, color-mix(in oklab, var(--term-fg) 62%, transparent));
+  --term-faint: var(--ds-text-faint, color-mix(in oklab, var(--term-fg) 46%, transparent));
+  --term-border: var(--ds-border-default, color-mix(in oklab, var(--term-fg) 14%, transparent));
+  --term-hairline: var(--ds-border-subtle, color-mix(in oklab, var(--term-fg) 6%, transparent));
+  --term-hover: var(--ds-bg-hover, color-mix(in oklab, var(--term-fg) 6%, transparent));
+  --term-active: var(--ds-bg-active, color-mix(in oklab, var(--term-fg) 10%, transparent));
+  --term-accent: var(--ds-accent, var(--term-fg));
+  --term-on-accent: var(--ds-on-accent, var(--term-bg));
+  --term-focus: var(--ds-focus, var(--term-accent));
+  --term-selection: color-mix(in srgb, var(--term-accent) 30%, var(--term-inset));
+  --term-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace);
+  --term-weight: var(--appearance-ui-weight, 400);
+  --term-strong: min(1000, calc(var(--term-weight) + 200));
+  --term-radius: var(--appearance-button-highlight-radius, 6px);
   --term-titlebar: var(--pi-plugin-titlebar-height, 0px);
 }
 
@@ -68,8 +63,24 @@ body {
   overflow: hidden;
   background: var(--term-bg);
   color: var(--term-fg);
-  font: 12px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font: 12px/1.45 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif);
+  font-weight: var(--term-weight);
+  accent-color: var(--term-accent);
   -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+}
+
+:is(button, .term-tab):focus-visible {
+  outline: 2px solid var(--term-focus);
+  outline-offset: -2px;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .term-root {
@@ -94,30 +105,31 @@ body {
 
 .term-btn {
   border: 1px solid var(--term-border);
-  border-radius: 6px;
+  border-radius: var(--term-radius);
   padding: 3px 9px;
   background: transparent;
-  color: var(--term-muted);
+  color: var(--term-secondary);
   cursor: pointer;
   font: inherit;
   transition: background 0.15s ease-out, color 0.15s ease-out;
 }
 
-.term-btn:hover {
-  background: color-mix(in oklab, var(--term-fg) 8%, transparent);
+.term-btn:hover:not(:disabled) {
+  background: var(--term-hover);
   color: var(--term-fg);
 }
 
 .term-btn[data-primary="true"] {
   border-color: transparent;
   background: var(--term-accent);
-  color: var(--term-bg);
-  font-weight: 600;
+  color: var(--term-on-accent);
+  font-weight: var(--term-strong);
 }
 
-.term-btn:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--term-accent) 60%, transparent);
-  outline-offset: 1px;
+.term-btn[data-primary="true"]:hover:not(:disabled),
+.term-form-actions button:first-child:hover:not(:disabled) {
+  background: var(--ds-accent-hover, var(--term-accent));
+  color: var(--term-on-accent);
 }
 
 .term-tabs {
@@ -136,7 +148,7 @@ body {
   align-items: center;
   gap: 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--term-radius);
   padding: 3px 6px 3px 8px;
   background: transparent;
   color: var(--term-muted);
@@ -146,14 +158,15 @@ body {
 }
 
 .term-tab:hover {
-  background: color-mix(in oklab, var(--term-fg) 7%, transparent);
+  background: var(--term-hover);
   color: var(--term-fg);
 }
 
 .term-tab[data-active="true"] {
-  background: color-mix(in oklab, var(--term-accent) 16%, transparent);
+  background: var(--term-active);
+  box-shadow: inset 0 -2px var(--term-accent);
   color: var(--term-fg);
-  font-weight: 500;
+  font-weight: min(1000, calc(var(--term-weight) + 100));
 }
 
 .term-tab[data-status="closed"] .term-tab-title,
@@ -169,8 +182,8 @@ body {
 }
 
 .term-tab[data-unread="true"] .term-tab-title {
-  color: var(--term-accent);
-  font-weight: 700;
+  color: var(--term-fg);
+  font-weight: min(1000, calc(var(--term-weight) + 300));
 }
 
 .term-tab-dot {
@@ -244,6 +257,7 @@ body {
   position: absolute;
   inset: 0;
   padding: 6px 4px 4px 8px;
+  background: var(--term-inset);
 }
 
 /* xterm 需要显式的 100% 高度，否则 fit 会算出 0 行。 */
@@ -292,7 +306,7 @@ body {
   border-left: 3px solid var(--term-warn);
   border-radius: 4px;
   background: color-mix(in srgb, var(--term-warn) 12%, transparent);
-  color: var(--term-text);
+  color: var(--term-fg);
   text-align: left;
   overflow-wrap: anywhere;
 }
@@ -311,6 +325,7 @@ body {
   padding: 4px 10px;
   color: var(--term-muted);
   font-family: var(--term-mono);
+  font-weight: var(--appearance-code-weight, 400);
   font-size: 10.5px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -348,20 +363,22 @@ body {
   border: 1px solid var(--term-border);
   border-radius: 10px;
   padding: 16px 18px 20px;
-  background: var(--term-surface);
+  background: var(--term-popup);
+  overflow-wrap: anywhere;
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
 }
 
 .term-panel h2 {
   margin: 0 0 8px;
   font-size: 15px;
+  font-weight: var(--term-strong);
 }
 
 .term-panel h3 {
   margin: 18px 0 8px;
   color: var(--term-muted);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: var(--term-strong);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -393,7 +410,7 @@ body {
   border: 1px solid var(--term-border);
   border-radius: 8px;
   padding: 7px 10px;
-  background: color-mix(in oklab, var(--term-fg) 3%, transparent);
+  background: var(--ds-tile, var(--term-surface));
 }
 
 .term-profile-info {
@@ -407,12 +424,13 @@ body {
 .term-profile-info strong {
   color: var(--term-fg);
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: var(--term-strong);
 }
 
 .term-profile-info span {
   overflow: hidden;
   font-family: var(--term-mono);
+  font-weight: var(--appearance-code-weight, 400);
   font-size: 10.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -434,7 +452,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  color: var(--term-muted);
+  color: var(--term-secondary);
   font-size: 11.5px;
 }
 
@@ -454,7 +472,7 @@ body {
   border: 1px solid var(--term-border);
   border-radius: 6px;
   padding: 5px 8px;
-  background: var(--term-bg);
+  background: var(--term-field);
   color: var(--term-fg);
   font: inherit;
 }
@@ -471,7 +489,8 @@ body {
 
 .term-form input:focus-visible,
 .term-form select:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--term-accent) 50%, transparent);
+  background: var(--ds-field-inset-focus-bg, var(--term-field));
+  outline: 2px solid var(--term-focus);
   outline-offset: 0;
 }
 
@@ -490,19 +509,19 @@ body {
 
 .term-form-actions button {
   border: 1px solid var(--term-border);
-  border-radius: 6px;
+  border-radius: var(--term-radius);
   padding: 5px 12px;
   background: var(--term-accent);
-  color: var(--term-bg);
+  color: var(--term-on-accent);
   cursor: pointer;
   font: inherit;
-  font-weight: 600;
+  font-weight: var(--term-strong);
 }
 
 .term-form-actions button + button {
   background: transparent;
   color: var(--term-fg);
-  font-weight: 400;
+  font-weight: var(--term-weight);
 }
 
 
@@ -550,7 +569,7 @@ body {
 }
 
 .term-eye:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--term-accent) 55%, transparent);
+  outline: 2px solid var(--term-focus);
   outline-offset: -1px;
 }
 
@@ -588,14 +607,14 @@ body {
   align-items: center;
   gap: 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--term-radius);
   padding: 4px 6px;
   background: transparent;
   color: var(--term-fg);
   cursor: pointer;
   font: inherit;
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: var(--term-strong);
   text-align: left;
 }
 
@@ -627,7 +646,7 @@ body {
   flex: 0 0 auto;
   color: var(--term-faint);
   font-size: 10.5px;
-  font-weight: 400;
+  font-weight: var(--term-weight);
 }
 
 .term-group-body {
@@ -651,7 +670,7 @@ body {
   margin: 0 0 4px;
   color: var(--term-muted);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: var(--term-strong);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -682,12 +701,13 @@ body {
 
 .term-picker-item strong {
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: var(--term-strong);
 }
 
 .term-picker-item span {
   color: var(--term-muted);
   font-family: var(--term-mono);
+  font-weight: var(--appearance-code-weight, 400);
   font-size: 10.5px;
 }
 
@@ -719,7 +739,7 @@ body {
   gap: 8px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--term-hairline);
-  background: var(--term-bg);
+  background: var(--term-surface);
 }
 
 .term-hosts-count {
@@ -737,7 +757,7 @@ body {
 /* 固定入口（新建本地 / 新建 SSH / 主机）被选中时的状态。 */
 .term-btn[data-fixed][data-active="true"] {
   border-color: var(--term-border);
-  background: var(--term-active);
+  background: var(--ds-settings-nav-active, var(--term-active));
   color: var(--term-fg);
 }
 
@@ -762,9 +782,9 @@ body {
   margin: 12px 0 2px;
   padding-bottom: 4px;
   border-bottom: 1px solid var(--term-hairline);
-  color: var(--term-faint);
+  color: var(--term-muted);
   font-size: 10.5px;
-  font-weight: 600;
+  font-weight: var(--term-strong);
   letter-spacing: 0.07em;
   text-transform: uppercase;
 }
@@ -782,7 +802,7 @@ body {
 }
 
 .term-settings-label {
-  color: var(--term-muted);
+  color: var(--term-secondary);
   font-size: 12px;
 }
 
@@ -799,13 +819,14 @@ body {
   max-width: 320px;
   border-radius: 7px;
   padding: 6px 9px;
+  background: var(--ds-settings-field-bg, var(--term-field));
   transition: border-color 0.15s ease-out, background 0.15s ease-out;
 }
 
 
 .term-settings-field input:hover,
 .term-settings-field select:hover {
-  border-color: color-mix(in oklab, var(--term-accent) 32%, var(--term-border));
+  border-color: var(--ds-border-strong, var(--term-focus));
 }
 
 /*
@@ -851,7 +872,7 @@ body {
 }
 
 .term-settings-reset:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--term-accent) 55%, transparent);
+  outline: 2px solid var(--term-focus);
   outline-offset: -1px;
 }
 
@@ -876,13 +897,13 @@ body {
   padding: 4px;
   border: 1px solid var(--term-border);
   border-radius: 8px;
-  background: var(--term-surface);
+  background: var(--term-popup);
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.32);
 }
 
 .term-tab-menu-item {
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--term-radius);
   padding: 6px 10px;
   background: transparent;
   color: var(--term-fg);
@@ -898,7 +919,7 @@ body {
 }
 
 .term-tab-menu-item:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--term-accent) 55%, transparent);
+  outline: 2px solid var(--term-focus);
   outline-offset: -1px;
 }
 
@@ -909,13 +930,13 @@ body {
   border: 1px solid var(--term-border);
   border-radius: 5px;
   padding: 1px 5px;
-  background: var(--term-bg);
+  background: var(--term-field);
   color: var(--term-fg);
   font: inherit;
   font-size: 11.5px;
 }
 
 .term-tab-rename:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--term-accent) 55%, transparent);
+  outline: 2px solid var(--term-focus);
   outline-offset: 0;
 }

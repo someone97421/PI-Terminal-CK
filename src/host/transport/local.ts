@@ -127,7 +127,7 @@ export function assertHelperAvailable(): void {
  * 想不到要手工 chmod。这里在每次建立会话前补一次权限：己有权限时是空操作，
  * 没有时静默修复，失败也不影响后续（由真正的 spawn 给出可读错误）。
  */
-function ensureExecutable(exe: string): void {
+export function ensureExecutable(exe: string): void {
   if (process.platform === "win32") return;
   try {
     const mode = statSync(exe).mode;
@@ -255,7 +255,14 @@ function resolveConfiguredShell(
     if (!existsSync(preferred)) {
       throw new Error(`the configured default shell does not exist: ${preferred}`);
     }
+    if (process.platform === "win32" && /[\\/]git-bash\.exe$/i.test(preferred)) {
+      return [gitBashPath([dirname(preferred)]), "-l"];
+    }
     return [preferred, ...args];
+  }
+  // git-bash.exe 是独立窗口启动器，内嵌终端应直接运行同一安装目录里的 Bash。
+  if (process.platform === "win32" && /^git-bash(\.exe)?$/i.test(preferred)) {
+    return [gitBashPath(gitRoots(env)), "-l"];
   }
   const found = findOnPath(preferred, env);
   if (!found) {
@@ -273,12 +280,38 @@ function powershellArgsFor(shell: string): string[] {
   return /^(powershell|pwsh)(\.exe)?$/.test(base) ? ["-NoLogo"] : [];
 }
 
+function gitRoots(env: Record<string, string | undefined>): Set<string> {
+  const roots = new Set<string>();
+  // PATH 中的 bash.exe 也可能是 WSL 入口，只用它推导安装目录。
+  for (const dir of (env.PATH ?? env.Path ?? "").split(delimiter)) {
+    if (!isAbsolute(dir)) continue;
+    if (existsSync(join(dir, "git-bash.exe"))) roots.add(dir);
+    if (existsSync(join(dir, "git.exe")) || existsSync(join(dir, "bash.exe"))) {
+      roots.add(dirname(dir));
+      roots.add(dirname(dirname(dir)));
+    }
+  }
+  roots.add(join(env.ProgramFiles || "C:\\Program Files", "Git"));
+  roots.add(join(env["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "Git"));
+  if (env.LOCALAPPDATA) roots.add(join(env.LOCALAPPDATA, "Programs", "Git"));
+  return roots;
+}
+
+function gitBashPath(roots: Iterable<string>): string {
+  for (const root of roots) {
+    if (!existsSync(join(root, "cmd", "git.exe")) && !existsSync(join(root, "bin", "git.exe"))) continue;
+    for (const bash of [join(root, "bin", "bash.exe"), join(root, "usr", "bin", "bash.exe")]) {
+      if (existsSync(bash)) return bash;
+    }
+  }
+  throw new Error("Git Bash was not found. Configure the absolute path to Git's bin\\bash.exe.");
+}
+
 function findOnPath(command: string, env: Record<string, string | undefined>): string | null {
   const pathValue = env.PATH ?? env.Path ?? "";
-  const exts =
-    process.platform === "win32"
-      ? (env.PATHEXT ?? env.PathExt ?? ".EXE;.CMD;.BAT").split(";").filter(Boolean)
-      : [""];
+  const exts = process.platform === "win32" && !/\.exe$/i.test(command)
+    ? (env.PATHEXT?.trim() || env.PathExt?.trim() || ".COM;.EXE;.BAT;.CMD").split(";").map(ext => ext.trim()).filter(Boolean)
+    : [""];
   for (const dir of pathValue.split(delimiter)) {
     if (!dir) continue;
     for (const ext of exts) {
@@ -289,6 +322,15 @@ function findOnPath(command: string, env: Record<string, string | undefined>): s
       const candidate = join(dir, exeName);
       if (existsSync(candidate)) return candidate;
     }
+  }
+  if (process.platform === "win32") {
+    const root = env.SystemRoot || env.windir || "C:\\Windows";
+    const fallback = /^powershell(\.exe)?$/i.test(command)
+      ? join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+      : /^pwsh(\.exe)?$/i.test(command)
+        ? join(env.ProgramFiles || "C:\\Program Files", "PowerShell", "7", "pwsh.exe")
+        : null;
+    if (fallback && existsSync(fallback)) return fallback;
   }
   return null;
 }

@@ -11,6 +11,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { workspace, workspaceKey } from "./workspace.js";
 
 import type {
   OutputChunk,
@@ -188,9 +189,18 @@ class SessionEntry {
 }
 
 export class SessionRegistry {
-  private readonly sessions = new Map<string, SessionEntry>();
-  /** 面板当前显示的会话（由视图上报；没打开面板时为 null）。 */
-  private activeId: string | null = null;
+  private readonly projects = new Map<string, Map<string, SessionEntry>>();
+  private readonly active = new Map<string, string>();
+
+  private get sessions(): Map<string, SessionEntry> {
+    const key = workspaceKey();
+    let sessions = this.projects.get(key);
+    if (!sessions) {
+      sessions = new Map();
+      this.projects.set(key, sessions);
+    }
+    return sessions;
+  }
 
   constructor(
     private readonly factory: SessionFactory,
@@ -209,16 +219,17 @@ export class SessionRegistry {
    * 传 null 或不存在的 id 都归一成「没有活动会话」。
    */
   setActive(id: string | null): void {
-    this.activeId = id && this.sessions.has(id) ? id : null;
+    if (id && this.sessions.has(id)) this.active.set(workspaceKey(), id);
+    else this.active.delete(workspaceKey());
   }
 
   get activeSessionId(): string | null {
-    return this.activeId;
+    return this.active.get(workspaceKey()) ?? null;
   }
 
   /** 摘要的统一出口：把 UI 侧的 active 合进去，避免某个调用点漏字段。 */
   private summarize(entry: SessionEntry): SessionSummary {
-    return { ...entry.summary(), active: entry.id === this.activeId };
+    return { ...entry.summary(), active: entry.id === this.activeSessionId };
   }
 
   /**
@@ -310,6 +321,7 @@ export class SessionRegistry {
       );
     }
 
+    const sessions = this.sessions;
     const entry = new SessionEntry(
       {
         id: randomUUID(),
@@ -323,9 +335,9 @@ export class SessionRegistry {
       (target, event) => this.emit(target, event),
       (target, chunk) => target.append(chunk),
       (target, status, message) => this.setStatus(target, status, message),
-      (target) => !this.sessions.has(target.id),
+      (target) => !sessions.has(target.id),
     );
-    this.sessions.set(entry.id, entry);
+    sessions.set(entry.id, entry);
 
     try {
       const opened = await this.factory({
@@ -461,7 +473,7 @@ export class SessionRegistry {
     const entry = this.sessions.get(id);
     if (!entry) return;
     // 关掉的正好是面板上那个：活动会话必须先摘掉，否则列表会指向不存在的 id。
-    if (this.activeId === id) this.activeId = null;
+    if (this.activeSessionId === id) this.setActive(null);
     entry.flush();
     await this.dispose(entry);
     this.sessions.delete(id);
@@ -473,6 +485,15 @@ export class SessionRegistry {
     for (const id of [...this.sessions.keys()]) {
       await this.close(id).catch(() => undefined);
     }
+  }
+
+  /** 插件卸载时也要结束非当前项目的终端。 */
+  async shutdown(): Promise<void> {
+    await Promise.all([...this.projects.keys()].map(key =>
+      workspace.run({ key, root: null }, () => this.closeAll()),
+    ));
+    this.projects.clear();
+    this.active.clear();
   }
 
   /** 订阅一个会话的事件（回环流用）。返回退订函数。 */

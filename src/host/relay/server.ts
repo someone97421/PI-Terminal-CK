@@ -25,6 +25,7 @@ import type { SessionRegistry } from "../sessions.js";
 import { encodeEvent } from "./protocol.js";
 import type { RelayEvent } from "./protocol.js";
 import type { RelayInfo } from "../../protocol.js";
+import { workspace, workspaceKey } from "../workspace.js";
 
 const TOKEN_TTL_MS = 2 * 60 * 60 * 1000;
 const HEARTBEAT_MS = 20_000;
@@ -32,6 +33,7 @@ const MAX_INPUT_BYTES = 256 * 1024;
 
 interface Grant {
   token: string;
+  project: string;
   /** 这个令牌可以读的会话：一条复用连接通常覆盖全部活动会话。 */
   sessionIds: string[];
   expiresAt: number;
@@ -136,7 +138,7 @@ export class RelayServer {
     if (unique.length === 0) throw new Error("no session to stream");
     const token = randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, "");
     const expiresAt = Date.now() + TOKEN_TTL_MS;
-    this.grants.set(token, { token, sessionIds: unique, expiresAt });
+    this.grants.set(token, { token, project: workspaceKey(), sessionIds: unique, expiresAt });
     return { url: `http://127.0.0.1:${this.port}/v1/stream`, token, expiresAt };
   }
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -157,15 +159,12 @@ export class RelayServer {
       return;
     }
 
-    if (req.method === "GET" && url.pathname === "/v1/stream") {
-      this.stream(grant, url, res);
-      return;
-    }
-    if (req.method === "POST" && url.pathname === "/v1/input") {
-      await this.input(grant, req, res);
-      return;
-    }
-    this.reply(res, 404, { ok: false, message: "not found" });
+    // HTTP 请求不在签发令牌的异步调用链上，按签发项目恢复会话范围。
+    return workspace.run({ key: grant.project, root: null }, async () => {
+      if (req.method === "GET" && url.pathname === "/v1/stream") return this.stream(grant, url, res);
+      if (req.method === "POST" && url.pathname === "/v1/input") return this.input(grant, req, res);
+      this.reply(res, 404, { ok: false, message: "not found" });
+    });
   }
 
   private looksLocal(req: IncomingMessage): boolean {

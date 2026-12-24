@@ -24,6 +24,7 @@
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { ensureExecutable } from "./transport/local.js";
 
 /** font-list `getFonts2()` 的条目（只列我们用到的字段）。 */
 export interface FontInfo {
@@ -107,6 +108,9 @@ function loadFontList(): FontListModule | null {
   const vendored = join(__dirname, "vendor", "font-list");
   const specifier = existsSync(join(vendored, "index.js")) ? vendored : "font-list";
   try {
+    if (process.platform === "darwin" && specifier === vendored) {
+      ensureExecutable(join(vendored, "libs", "darwin", "fontlist"));
+    }
     const requireFromHere = createRequire(__filename);
     return requireFromHere(specifier) as FontListModule;
   } catch (error) {
